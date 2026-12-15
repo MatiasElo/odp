@@ -216,15 +216,30 @@ odp_queue_t odp_queue_aggr(odp_queue_t queue, uint32_t aggr_index);
  * If 'queue' is a queue with event aggregators, all its aggregators are
  * flushed. If 'queue' is an aggregator queue handle, only that aggregator is
  * flushed. If the queue has no aggregators, the call does nothing and returns
- * >0.
+ * 2.
  *
- * When >0 is returned, all events that were waiting for aggregation when the
- * flush started have been enqueued into the underlying queue.
+ * This function may be called simultaneously from multiple threads as long as
+ * they operate on different aggregators. A queue handle and any of its
+ * aggregator queue handles must not be flushed simultaneously. Events may be
+ * enqueued into an aggregator while a flush is in progress, but those events
+ * may or may not be included in the flush.
+ *
+ * When 2 is returned, all events that were waiting for aggregation when the
+ * flush started have been enqueued into the underlying queue. There may be some
+ * delay until the flushed events are visible to the application.
+ *
+ * When 1 is returned, an asynchronous flush has been started and it completes
+ * without further odp_queue_aggr_flush() calls. Use
+ * odp_queue_aggr_flush_done() to check when the flush has completed. If
+ * odp_queue_aggr_flush() is called again for the same aggregator after 1 is
+ * returned but before the previous flush has completed, a new flush is started
+ * replacing the previous one. The new flush includes all events that the
+ * previous flush had not yet enqueued.
  *
  * When 0 is returned, the flush is not finished yet and the call must be
  * repeated to complete it. Depending on the implementation, it may be necessary
- * to drain (schedule or dequeue) events from the underlying queue before the
- * flush can be completed.
+ * to drain (schedule or dequeue) events from the underlying queue before an
+ * unfinished flush can be completed.
  *
  * This function can be used as part of the following queue teardown procedure:
  * 1. Stop all event sources which may enqueue events into the queue or its
@@ -233,16 +248,43 @@ odp_queue_t odp_queue_aggr(odp_queue_t queue, uint32_t aggr_index);
  *    aggregators
  * 3. Call odp_queue_aggr_flush() until >0 is returned. If 0 is returned,
  *    drain events from the queue before calling again.
- * 4. Drain all remaining events from the queue
- * 5. Call odp_queue_destroy()
+ * 4. If 1 was returned, call odp_queue_aggr_flush_done() until 1 is
+ *    returned.
+ * 5. Drain all remaining events from the queue
+ * 6. Call odp_queue_destroy()
  *
  * @param queue   Queue or aggregator queue handle
  *
- * @retval >0 when all events have been flushed
+ * @retval  2 when all events have been flushed
+ * @retval  1 when an asynchronous flush has been started
  * @retval  0 when the flush is not finished yet
  * @retval <0 on failure
  */
 int odp_queue_aggr_flush(odp_queue_t queue);
+
+/**
+ * Check if event aggregator flush has completed
+ *
+ * Checks whether an asynchronous flush started with odp_queue_aggr_flush()
+ * has completed. When the flush has completed, all events that were waiting for
+ * aggregation when the flush started have been enqueued into the underlying
+ * queue. There may be some delay until the flushed events are
+ * visible to the application.
+ *
+ * If 'queue' is a queue with event aggregators, 1 is returned only when the
+ * flushes of all its aggregators have completed. If 'queue' is an aggregator
+ * queue handle, only the flush of that aggregator is returned. 1 is returned
+ * also when there is no asynchronous flush ongoing, e.g. when the queue has no
+ * aggregators, no flush has been started, or the flush was completed
+ * synchronously (odp_queue_aggr_flush() returned 2).
+ *
+ * @param queue   Queue or aggregator queue handle
+ *
+ * @retval  1 when no flush is ongoing
+ * @retval  0 when an asynchronous flush has not completed yet
+ * @retval <0 on failure
+ */
+int odp_queue_aggr_flush_done(odp_queue_t queue);
 
 /**
  * Enqueue an event to a queue
